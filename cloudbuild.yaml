@@ -1,0 +1,101 @@
+
+# Optional: Store backend state in GCS
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: 'E2_HIGHCPU_8'
+  diskSizeGb: 100
+  substitutionOption: 'ALLOW_LOOSE'
+  env:
+    - 'TF_BACKEND_GCS_BUCKET=jacowell-argolis-tf-networking'
+    - 'TF_BACKEND_GCS_PREFIX=env/tofu/main'
+
+steps:
+# [START branch-check]
+- id: 'branch name'
+  name: 'alpine'
+  entrypoint: 'sh'  
+  args: 
+  - '-c'
+  - | 
+      echo "***********************"
+      echo "Current Branch: $BRANCH_NAME"
+      echo "***********************"
+# [END branch-check]
+
+# [START tofu-init]
+- id: 'tofu init'
+  # USING OFFICIAL OPENTOFU IMAGE
+  name: 'ghcr.io/opentofu/opentofu:latest' 
+  entrypoint: 'sh'
+  args: 
+  - '-c'
+  - |
+      if [ -d "environments/$BRANCH_NAME/" ]; then
+        cd environments/$BRANCH_NAME
+        echo "Initializing specific environment: $BRANCH_NAME"
+        tofu init
+      else
+        echo "Branch '$BRANCH_NAME' does not match a specific environment folder."
+        echo "Iterating through all environments..."
+        for dir in environments/*/
+        do 
+          cd ${dir}   
+          env=${dir%*/}
+          env=${env#*/}
+          echo ""
+          echo "*************** TOFU INIT ******************"
+          echo "******* At environment: ${env} ********"
+          echo "*************************************************"
+          tofu init || exit 1
+          cd ../../
+        done
+      fi 
+# [END tofu-init]
+
+# [START tofu-plan]
+- id: 'tofu plan'
+  name: 'ghcr.io/opentofu/opentofu:latest'
+  entrypoint: 'sh'
+  args: 
+  - '-c'
+  - | 
+      if [ -d "environments/$BRANCH_NAME/" ]; then
+        cd environments/$BRANCH_NAME
+        # -lock=false prevents waiting on locks during plan phase
+        tofu plan -lock=false
+      else
+        for dir in environments/*/
+        do 
+          cd ${dir}   
+          env=${dir%*/}
+          env=${env#*/}  
+          echo ""
+          echo "*************** TOFU PLAN ******************"
+          echo "******* At environment: ${env} ********"
+          echo "*************************************************"
+          tofu plan -lock=false || exit 1
+          cd ../../
+        done
+      fi 
+# [END tofu-plan]
+
+# [START tofu-apply]
+- id: 'tofu apply'
+  name: 'ghcr.io/opentofu/opentofu:latest'
+  entrypoint: 'sh'
+  args: 
+  - '-c'
+  - | 
+      if [ -d "environments/$BRANCH_NAME/" ]; then
+        cd environments/$BRANCH_NAME      
+        # -input=false ensures it doesn't hang waiting for user
+        tofu apply -auto-approve -input=false
+      else
+        echo "***************************** SKIPPING APPLYING *******************************"
+        echo "Branch '$BRANCH_NAME' does not represent an official environment."
+        echo "*******************************************************************************"
+      fi
+# [END tofu-apply]      
+
+timeout: 7200s
+
